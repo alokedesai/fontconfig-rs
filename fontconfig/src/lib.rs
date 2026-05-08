@@ -533,8 +533,8 @@ pub fn list_fonts<'fc>(pattern: &Pattern<'fc>, objects: Option<&ObjectSet>) -> F
 ///
 /// [1]: https://www.freedesktop.org/software/fontconfig/fontconfig-devel/fcfontsort.html
 pub fn sort_fonts<'fc>(pattern: &Pattern<'fc>, trim: bool) -> FontSet<'fc> {
-    // Docs: This function should be called only after FcConfigSubstitute and FcDefaultSubstitute
-    // have been called for p; otherwise the results will not be correct.
+    // FcFontSort requires substitutions first; apply them to a clone so the caller's pattern is
+    // unchanged.
     let mut pat = pattern.clone();
     pat.default_substitute();
     pat.config_substitute();
