@@ -499,7 +499,11 @@ impl<'fc> FontSet<'fc> {
     pub fn iter(&self) -> impl Iterator<Item = Pattern<'_>> {
         let patterns = unsafe {
             let fontset = self.fcset;
-            std::slice::from_raw_parts((*fontset).fonts, (*fontset).nfont as usize)
+            if (*fontset).nfont > 0 {
+                std::slice::from_raw_parts((*fontset).fonts, (*fontset).nfont as usize)
+            } else {
+                &[]
+            }
         };
         patterns
             .iter()
@@ -529,6 +533,12 @@ pub fn list_fonts<'fc>(pattern: &Pattern<'fc>, objects: Option<&ObjectSet>) -> F
 ///
 /// [1]: https://www.freedesktop.org/software/fontconfig/fontconfig-devel/fcfontsort.html
 pub fn sort_fonts<'fc>(pattern: &Pattern<'fc>, trim: bool) -> FontSet<'fc> {
+    // Docs: This function should be called only after FcConfigSubstitute and FcDefaultSubstitute
+    // have been called for p; otherwise the results will not be correct.
+    let mut pat = pattern.clone();
+    pat.default_substitute();
+    pat.config_substitute();
+
     // FcFontSort always returns a (possibly empty) set so we don't need to check this.
     let mut res = sys::FcResultNoMatch;
     let unicode_coverage = ptr::null_mut();
@@ -538,7 +548,7 @@ pub fn sort_fonts<'fc>(pattern: &Pattern<'fc>, trim: bool) -> FontSet<'fc> {
             LIB,
             FcFontSort,
             config,
-            pattern.pat,
+            pat.pat,
             trim as FcBool,
             unicode_coverage,
             &mut res
@@ -633,6 +643,17 @@ mod tests {
     }
 
     #[test]
+    fn test_empty_font_set_iterates_without_null_slice() {
+        let fc = Fontconfig::new().unwrap();
+        let mut pat = Pattern::new(&fc);
+        let family = CString::new("xxx yyy zzz does not exist").unwrap();
+        pat.add_string(FC_FAMILY, &family);
+
+        let fontset = list_fonts(&pat, None);
+        assert_eq!(fontset.iter().count(), 0);
+    }
+
+    #[test]
     fn iter_lang_set() {
         let fc = Fontconfig::new().unwrap();
         let mut pat = Pattern::new(&fc);
@@ -653,5 +674,23 @@ mod tests {
         // Test collect
         let langs = pattern.lang_set().unwrap().collect::<Vec<_>>();
         assert!(langs.iter().find(|&&l| l == "ie").is_some());
+    }
+
+    #[test]
+    fn test_sort_fonts_matches_best_font_after_substitution() {
+        let fc = Fontconfig::new().unwrap();
+        let mut pat = Pattern::new(&fc);
+        let family = CString::new("dejavu sans").unwrap();
+        pat.add_string(FC_FAMILY, &family);
+        let style = CString::new("oblique").unwrap();
+        pat.add_string(FC_STYLE, &style);
+
+        let mut match_pat = pat.clone();
+        let best_match = match_pat.font_match();
+        let sorted = sort_fonts(&pat, false);
+        let first_sorted = sorted.iter().next().unwrap();
+
+        assert_eq!(first_sorted.filename(), best_match.filename());
+        assert_eq!(first_sorted.face_index(), best_match.face_index());
     }
 }
